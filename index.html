@@ -343,14 +343,24 @@
                 </div>
             </div>
 
-            <!-- SVG Lines Container overlaying the bracket tree -->
+            <!-- SVG Lines & Bracket Tree Container -->
             <div id="bracket-wrapper" class="w-full relative overflow-hidden pb-8 flex justify-center pan-container min-h-[60vh] rounded-3xl">
-                <div id="tree-scroll-container" class="relative inline-block min-w-full px-12 py-8 overflow-auto max-h-[75vh] scrollbar-none">
-                    <svg id="bracket-svg" class="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible"></svg>
+                <div id="tree-scroll-container" class="relative inline-block min-w-full overflow-auto max-h-[75vh] scrollbar-none">
                     
-                    <!-- Bracket Tree Root (CSS Grid Layout for perfect center alignment) -->
-                    <div id="bracket-tree-root" class="relative z-20">
-                        <!-- Populated dynamically with CSS Grid positioning -->
+                    <!-- Il sizer si adatta dinamicamente alle dimensioni scalate per mantenere corrette le barre di scorrimento -->
+                    <div id="zoom-sizer" class="relative min-w-full min-h-full">
+                        
+                        <!-- Wrapper che subisce il Transform Scale -->
+                        <div id="zoom-wrapper" class="absolute top-0 left-0 origin-top-left p-12 transition-transform duration-75 ease-out inline-block">
+                            <!-- SVG adesso si posiziona perfettamente sopra l'area scalata -->
+                            <svg id="bracket-svg" class="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible"></svg>
+                            
+                            <!-- Bracket Tree Root -->
+                            <div id="bracket-tree-root" class="relative z-20 inline-block">
+                                <!-- Populated dynamically with CSS Grid positioning -->
+                            </div>
+                        </div>
+
                     </div>
                 </div>
             </div>
@@ -364,6 +374,14 @@
             <i class="fa-solid fa-hand-pointer animate-bounce"></i>
             <span class="hidden sm:inline">Trascina per muovere</span>
         </div>
+        
+        <!-- Zoom Controls -->
+        <div class="flex items-center gap-1 bg-slate-800 rounded-full px-2 py-1 border border-slate-600">
+            <button onclick="zoomOut()" class="w-6 h-6 flex items-center justify-center text-white hover:text-yellow-300 transition-colors" title="Zoom Out"><i class="fa-solid fa-minus"></i></button>
+            <span id="zoom-label" class="text-[10px] font-black w-10 text-center">100%</span>
+            <button onclick="zoomIn()" class="w-6 h-6 flex items-center justify-center text-white hover:text-yellow-300 transition-colors" title="Zoom In"><i class="fa-solid fa-plus"></i></button>
+        </div>
+
         <button onclick="recenterBracketView()" class="btn-game bg-slate-800 hover:bg-slate-700 text-yellow-300 font-extrabold py-1.5 px-3 rounded-full border border-white text-xs flex items-center gap-1.5" title="Ricentra Vista">
             <i class="fa-solid fa-crosshairs"></i>
             <span>Ricentra</span>
@@ -564,6 +582,72 @@
         let scrollStartLeft = 0;
         let scrollStartTop = 0;
         let isDraggingDistance = false;
+        let bottomBarTimeout = null;
+
+        // Zoom Variables
+        let currentZoom = 1;
+        const MIN_ZOOM = 0.2;
+        const MAX_ZOOM = 2;
+
+        function applyZoom() {
+            const zoomWrapper = document.getElementById('zoom-wrapper');
+            const sizer = document.getElementById('zoom-sizer');
+            if (!zoomWrapper || !sizer) return;
+
+            // Applica la scala CSS
+            zoomWrapper.style.transform = `scale(${currentZoom})`;
+            
+            // Aggiorna le dimensioni del sizer per permettere lo scroll corretto
+            const unscaledWidth = zoomWrapper.offsetWidth;
+            const unscaledHeight = zoomWrapper.offsetHeight;
+            sizer.style.width = `${unscaledWidth * currentZoom}px`;
+            sizer.style.height = `${unscaledHeight * currentZoom}px`;
+
+            // Aggiorna etichetta
+            const zoomLabel = document.getElementById('zoom-label');
+            if (zoomLabel) zoomLabel.innerText = `${Math.round(currentZoom * 100)}%`;
+            
+            drawConnectingLines();
+        }
+
+        function zoomIn() {
+            playSound('click');
+            currentZoom = Math.min(MAX_ZOOM, currentZoom + 0.1);
+            applyZoom();
+            showBottomBar();
+        }
+
+        function zoomOut() {
+            playSound('click');
+            currentZoom = Math.max(MIN_ZOOM, currentZoom - 0.1);
+            applyZoom();
+            showBottomBar();
+        }
+
+        function getRelativePos(el, relativeTo) {
+            let x = 0, y = 0;
+            while (el && el !== relativeTo) {
+                x += el.offsetLeft;
+                y += el.offsetTop;
+                el = el.offsetParent;
+            }
+            return { x, y };
+        }
+
+        function showBottomBar() {
+            if (state.currentStep !== 'step-bracket') return;
+            const bar = document.getElementById('floating-bottom-bar');
+            if (bar) {
+                bar.classList.remove('bottom-bar-hidden');
+                bar.classList.add('bottom-bar-visible');
+                
+                clearTimeout(bottomBarTimeout);
+                bottomBarTimeout = setTimeout(() => {
+                    bar.classList.remove('bottom-bar-visible');
+                    bar.classList.add('bottom-bar-hidden');
+                }, 3000);
+            }
+        }
 
         function setupPanAndDragNavigation() {
             const container = document.getElementById('tree-scroll-container');
@@ -589,16 +673,8 @@
                     isDraggingDistance = true;
                 }
 
-                // Clamped scrolling boundaries
-                const maxScrollLeft = container.scrollWidth - container.clientWidth;
-                const maxScrollTop = container.scrollHeight - container.clientHeight;
-
-                let targetLeft = scrollStartLeft - deltaX;
-                let targetTop = scrollStartTop - deltaY;
-
-                container.scrollLeft = Math.max(0, Math.min(targetLeft, maxScrollLeft));
-                container.scrollTop = Math.max(0, Math.min(targetTop, maxScrollTop));
-
+                container.scrollLeft = Math.max(0, scrollStartLeft - deltaX);
+                container.scrollTop = Math.max(0, scrollStartTop - deltaY);
                 showBottomBar();
             };
 
@@ -608,41 +684,94 @@
 
             // Mouse events
             wrapper.addEventListener('mousedown', (e) => {
-                if (e.button !== 0) return; // Only main click
+                if (e.button !== 0) return;
                 startPan(e.clientX, e.clientY);
             });
 
             window.addEventListener('mousemove', (e) => {
                 if (isPanning) {
                     movePan(e.clientX, e.clientY);
+                    showBottomBar();
                 }
+            });
+
+            window.addEventListener('mouseup', () => endPan());
+
+            // Wheel (Rotellina del mouse) per Zoom puntuale
+            wrapper.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                
+                const zoomFactor = e.deltaY < 0 ? 1.05 : 0.95;
+                const rect = container.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                
+                const px = (container.scrollLeft + mouseX) / currentZoom;
+                const py = (container.scrollTop + mouseY) / currentZoom;
+                
+                currentZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, currentZoom * zoomFactor));
+                applyZoom();
+                
+                // Aggiusta lo scroll per mantenere il punto zoomato sotto il mouse
+                container.scrollLeft = (px * currentZoom) - mouseX;
+                container.scrollTop = (py * currentZoom) - mouseY;
+
                 showBottomBar();
-            });
+            }, { passive: false });
 
-            window.addEventListener('mouseup', () => {
-                endPan();
-            });
+            // Variabili per Pinch-to-Zoom
+            let initialPinchDist = 0;
+            let initialZoom = 1;
+            let initialPinchCenter = { x: 0, y: 0 };
 
-            // Touch events for Mobile
+            // Touch events for Mobile (Supporta Pan e Pinch-to-Zoom)
             wrapper.addEventListener('touchstart', (e) => {
-                if (e.touches.length === 1) {
+                if (e.touches.length === 2) {
+                    isPanning = false;
+                    initialPinchDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    initialZoom = currentZoom;
+                    
+                    const rect = container.getBoundingClientRect();
+                    initialPinchCenter = {
+                        x: ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left,
+                        y: ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top
+                    };
+                } else if (e.touches.length === 1) {
                     startPan(e.touches[0].clientX, e.touches[0].clientY);
                 }
-            }, { passive: true });
+            }, { passive: false });
 
             wrapper.addEventListener('touchmove', (e) => {
-                if (isPanning && e.touches.length === 1) {
+                if (e.touches.length === 2) {
+                    e.preventDefault();
+                    const currentDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    
+                    const zoomFactor = currentDist / initialPinchDist;
+                    const px = (container.scrollLeft + initialPinchCenter.x) / currentZoom;
+                    const py = (container.scrollTop + initialPinchCenter.y) / currentZoom;
+                    
+                    currentZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, initialZoom * zoomFactor));
+                    applyZoom();
+                    
+                    container.scrollLeft = (px * currentZoom) - initialPinchCenter.x;
+                    container.scrollTop = (py * currentZoom) - initialPinchCenter.y;
+                    
+                    showBottomBar();
+                } else if (isPanning && e.touches.length === 1) {
+                    e.preventDefault();
                     movePan(e.touches[0].clientX, e.touches[0].clientY);
                 }
-            }, { passive: true });
+            }, { passive: false });
 
-            wrapper.addEventListener('touchend', () => {
-                endPan();
-            });
+            wrapper.addEventListener('touchend', () => endPan());
 
-            // Container Scroll Listener
             container.addEventListener('scroll', () => {
-                drawConnectingLines();
                 showBottomBar();
             });
         }
@@ -1209,7 +1338,11 @@
             document.getElementById('header-actions').classList.remove('hidden');
 
             renderBracketTree();
-            setTimeout(drawConnectingLines, 100);
+            setTimeout(() => {
+                applyZoom();
+                drawConnectingLines();
+                recenterBracketView();
+            }, 100);
         }
 
         function renderBracketTree() {
@@ -1438,15 +1571,14 @@
 
         function drawConnectingLines() {
             const svg = document.getElementById('bracket-svg');
-            const scrollContainer = document.getElementById('tree-scroll-container');
-            if (!svg || !scrollContainer) return;
+            const zoomWrapper = document.getElementById('zoom-wrapper');
+            const rootEl = document.getElementById('bracket-tree-root');
+            
+            if (!svg || !zoomWrapper || !rootEl) return;
 
-            const containerRect = scrollContainer.getBoundingClientRect();
-            const scrollLeft = scrollContainer.scrollLeft;
-            const scrollTop = scrollContainer.scrollTop;
-
-            svg.setAttribute('width', scrollContainer.scrollWidth);
-            svg.setAttribute('height', scrollContainer.scrollHeight);
+            // Il viewBox dell'SVG si basa sulle dimensioni non scalate (il CSS scale farà il resto)
+            svg.setAttribute('width', zoomWrapper.offsetWidth);
+            svg.setAttribute('height', zoomWrapper.offsetHeight);
             svg.innerHTML = '';
 
             for (let r = 0; r < state.rounds.length - 1; r++) {
@@ -1454,50 +1586,71 @@
                 
                 currentRound.forEach((match, mIndex) => {
                     const matchCard = document.getElementById(`match-r${r}-m${mIndex}`);
-                    if (!matchCard) return;
+                    const p1Slot = document.getElementById(`slot-r${r}-m${mIndex}-p1`);
+                    const p2Slot = document.getElementById(`slot-r${r}-m${mIndex}-p2`);
+                    
+                    if (!matchCard || !p1Slot || !p2Slot) return;
 
                     const nextMatchIndex = Math.floor(mIndex / 2);
                     const slotPos = (mIndex % 2 === 0) ? 'p1' : 'p2';
+                    const targetMatchCard = document.getElementById(`match-r${r + 1}-m${nextMatchIndex}`);
                     const targetSlot = document.getElementById(`slot-r${r + 1}-m${nextMatchIndex}-${slotPos}`);
                     
-                    if (!targetSlot) return;
+                    if (!targetMatchCard || !targetSlot) return;
 
-                    const cardRect = matchCard.getBoundingClientRect();
-                    const slotRect = targetSlot.getBoundingClientRect();
+                    // Calcolo posizioni relative al wrapper (ignorano lo scroll e lo zoom!)
+                    const cardPos = getRelativePos(matchCard, zoomWrapper);
+                    const p1Pos = getRelativePos(p1Slot, zoomWrapper);
+                    const p2Pos = getRelativePos(p2Slot, zoomWrapper);
+                    const targetCardPos = getRelativePos(targetMatchCard, zoomWrapper);
+                    const targetSlotPos = getRelativePos(targetSlot, zoomWrapper);
 
-                    // Calculate position relative to scroll content origin
-                    const startX = cardRect.left + cardRect.width / 2 - containerRect.left + scrollLeft;
-                    const startY = cardRect.top - containerRect.top + scrollTop;
+                    const startY = cardPos.y; // Cima della scheda attuale
+                    const mergeY = startY - 20; // Punto d'incontro sopra la scheda
+                    const endY = targetCardPos.y + targetMatchCard.offsetHeight; // Fondo della scheda target
 
-                    const endX = slotRect.left + slotRect.width / 2 - containerRect.left + scrollLeft;
-                    const endY = slotRect.bottom - containerRect.top + scrollTop;
+                    const p1X = p1Pos.x + p1Slot.offsetWidth / 2;
+                    const p2X = p2Pos.x + p2Slot.offsetWidth / 2;
+                    const centerX = cardPos.x + matchCard.offsetWidth / 2;
+                    const endX = targetSlotPos.x + targetSlot.offsetWidth / 2;
 
-                    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                    const controlY1 = startY - 25;
-                    const controlY2 = endY + 25;
+                    const isP1Winner = match.winner && match.p1 && match.winner.id === match.p1.id;
+                    const isP2Winner = match.winner && match.p2 && match.winner.id === match.p2.id;
+                    const hasWinner = isP1Winner || isP2Winner;
 
-                    const d = `M ${startX} ${startY} C ${startX} ${controlY1}, ${endX} ${controlY2}, ${endX} ${endY}`;
-                    path.setAttribute('d', d);
-                    path.setAttribute('fill', 'none');
+                    const createPath = (dStr, isActive) => {
+                        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                        path.setAttribute('d', dStr);
+                        path.setAttribute('fill', 'none');
+                        if (isActive) {
+                            path.setAttribute('stroke', '#ef4444');
+                            path.setAttribute('stroke-width', '4');
+                            path.setAttribute('class', 'line-glow');
+                        } else {
+                            path.setAttribute('stroke', '#64748b');
+                            path.setAttribute('stroke-width', '2');
+                            path.setAttribute('stroke-dasharray', '4 4');
+                            path.setAttribute('opacity', '0.6');
+                        }
+                        return path;
+                    };
 
-                    if (match.winner) {
-                        path.setAttribute('stroke', '#ef4444');
-                        path.setAttribute('stroke-width', '4');
-                        path.setAttribute('class', 'line-glow');
-                    } else {
-                        path.setAttribute('stroke', '#64748b');
-                        path.setAttribute('stroke-width', '2');
-                        path.setAttribute('stroke-dasharray', '4 4');
-                        path.setAttribute('opacity', '0.6');
-                    }
+                    const dP1 = `M ${p1X} ${startY} C ${p1X} ${startY - 10}, ${centerX} ${mergeY + 10}, ${centerX} ${mergeY}`;
+                    svg.appendChild(createPath(dP1, isP1Winner));
 
-                    svg.appendChild(path);
+                    const dP2 = `M ${p2X} ${startY} C ${p2X} ${startY - 10}, ${centerX} ${mergeY + 10}, ${centerX} ${mergeY}`;
+                    svg.appendChild(createPath(dP2, isP2Winner));
+
+                    const controlY1 = mergeY - 20;
+                    const controlY2 = endY + 20;
+                    const dTrunk = `M ${centerX} ${mergeY} C ${centerX} ${controlY1}, ${endX} ${controlY2}, ${endX} ${endY}`;
+                    svg.appendChild(createPath(dTrunk, hasWinner));
                 });
             }
         }
 
         window.addEventListener('resize', () => {
-            drawConnectingLines();
+            applyZoom();
         });
 
         function saveToLocalStorage() {
@@ -1540,7 +1693,10 @@
                 document.getElementById('step-bracket').classList.remove('hidden');
                 document.getElementById('header-actions').classList.remove('hidden');
                 renderBracketTree();
-                setTimeout(drawConnectingLines, 100);
+                setTimeout(() => {
+                    applyZoom();
+                    recenterBracketView();
+                }, 100);
                 if (isRestoredFromSave) {
                     showToastNotification("Partita ripristinata dal punto in cui l'avevi lasciata!");
                 }
